@@ -36,13 +36,18 @@
         <small>One line per beat, about 3.5 seconds each.</small>
       </div>
       <div class="sce-field">
-        <label>Atmosphere</label>
+        <label>Overlay effects <em>combine as many as you like</em></label>
         <div class="sce-chips">
           {{#each atmosphereList}}
-          <label class="sce-chip"><input type="radio" name="atmosphere" value="{{value}}" {{checked checked}}><i class="fa-solid {{icon}}"></i><span>{{label}}</span></label>
+          <label class="sce-chip"><input type="checkbox" data-effect value="{{value}}" {{checked checked}}><i class="fa-solid {{icon}}"></i><span>{{label}}</span></label>
           {{/each}}
         </div>
       </div>
+      <div class="sce-field inline">
+        <label>Effect intensity</label>
+        <range-picker name="fxIntensity" min="0.25" max="2.5" step="0.05" value="{{fxIntensity}}"></range-picker>
+      </div>
+      <label class="sce-switch"><input type="checkbox" name="fxFront" {{checked fxFront}}><span></span> Show effects in front of the artwork</label>
       <div class="sce-field inline">
         <label>Minimum intro length</label>
         <input type="number" name="duration" min="3" max="120" value="{{e.duration}}"><span class="unit">seconds</span>

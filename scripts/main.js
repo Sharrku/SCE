@@ -3,8 +3,9 @@ const SOCKET = `module.${MID}`;
 const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
 
 const ATMOSPHERES = {
-  embers: "Ashes & Embers", smoke: "Smoke", storm: "Lightning Storm",
-  frost: "Frozen Omen", radiance: "Celestial Radiance", abyss: "Abyssal Vortex", none: "None"
+  embers: "Embers", sparks: "Sparks", flames: "Flames", ash: "Falling Ash", smoke: "Smoke", blood: "Blood Mist",
+  rain: "Rain", storm: "Lightning", frost: "Snow", radiance: "Radiance", rays: "Light Rays",
+  fireflies: "Fireflies", runes: "Runes", abyss: "Abyssal Vortex"
 };
 const DEFEATS = {
   ashes: "Ashes", implode: "Implode", shatter: "Shatter", banish: "Banish",
@@ -48,6 +49,126 @@ function parsePhases(text) {
 const getAll = () => game.settings.get(MID, "encounters") ?? [];
 const saveAll = list => game.settings.set(MID, "encounters", list);
 const getEnc = id => getAll().find(e => e.id === id);
+
+/* ------------------------------------------------------------------ */
+/* Overlay effects (combinable particle layers)                       */
+/* ------------------------------------------------------------------ */
+const rnd = (a, b) => a + Math.random() * (b - a);
+const dot = (ctx, x, y, r, style) => { ctx.fillStyle = style; ctx.beginPath(); ctx.arc(x, y, Math.max(0, r), 0, 7); ctx.fill(); };
+const blob = (ctx, x, y, r, rgb, a) => {
+  const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+  g.addColorStop(0, `rgba(${rgb},${a})`); g.addColorStop(1, `rgba(${rgb},0)`);
+  ctx.fillStyle = g; ctx.fillRect(x - r, y - r, r * 2, r * 2);
+};
+const anywhere = (W, H) => ({ x: rnd(0, W), y: rnd(0, H), r: rnd(1, 4), vx: rnd(-.3, .3), vy: rnd(.3, 1.3), a: Math.random(), s: rnd(60, 180) });
+
+// A spark is born at one of a few emitters near the bottom and flies in an arc
+const spark = (W, H) => {
+  const x = [.12, .5, .88][Math.random() * 3 | 0] * W + rnd(-60, 60);
+  const life = rnd(40, 110);
+  return { x, y: H * .94, vx: rnd(-4, 4), vy: rnd(-17, -6), life, age: rnd(0, life), r: rnd(.8, 2.4), a: Math.random() };
+};
+
+const FX = {
+  embers: { n: 90, make: anywhere, draw(ctx, p, W, H) {
+    p.y -= p.vy * 1.4; p.x += Math.sin(p.y / 40) * .6 + p.vx;
+    if (p.y < -10) { p.y = H + 10; p.x = rnd(0, W); }
+    dot(ctx, p.x, p.y, p.r, `rgba(255,${120 + p.a * 90 | 0},40,${.4 + p.a * .5})`);
+  } },
+  sparks: { n: 130, glow: true, make: spark, draw(ctx, p, W, H) {
+    p.age++; p.vy += .24; p.vx *= .99; p.x += p.vx; p.y += p.vy;
+    if (p.age > p.life || p.y > H + 20) Object.assign(p, spark(W, H), { age: 0 });
+    const fade = Math.max(0, 1 - p.age / p.life);
+    ctx.lineWidth = p.r; ctx.lineCap = "round";
+    ctx.strokeStyle = `rgba(255,${150 + p.a * 100 | 0},${40 + p.a * 80 | 0},${fade})`;
+    ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x - p.vx * 2.2, p.y - p.vy * 2.2); ctx.stroke();
+  } },
+  flames: { n: 70, glow: true, make: (W, H) => ({ x: rnd(0, W), y: rnd(H * .8, H), r: rnd(30, 90), vy: rnd(1, 3.2), a: Math.random() }),
+    draw(ctx, p, W, H) {
+      p.y -= p.vy; p.x += Math.sin(p.y / 22 + p.a * 9) * 1.2;
+      const t = (H - p.y) / (H * .32);
+      if (t >= 1) { p.y = H + 20; p.x = rnd(0, W); return; }
+      blob(ctx, p.x, p.y, p.r * (1 - t * .6), `255,${160 - t * 130 | 0},20`, .22 * (1 - t));
+    } },
+  ash: { n: 140, make: anywhere, draw(ctx, p, W, H) {
+    p.y += p.vy * .7; p.x += Math.sin(p.y / 55 + p.a * 9) * .9;
+    if (p.y > H + 5) { p.y = -5; p.x = rnd(0, W); }
+    ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.y / 30 + p.a * 6);
+    ctx.fillStyle = `rgba(${110 + p.a * 90 | 0},${105 + p.a * 85 | 0},${100 + p.a * 80 | 0},.7)`;
+    ctx.fillRect(-p.r, -p.r / 2, p.r * 2, p.r); ctx.restore();
+  } },
+  smoke: { n: 22, make: anywhere, draw(ctx, p, W, H) {
+    p.x += p.vx * .5 + .2; p.y -= p.vy * .15;
+    if (p.x > W + p.s) p.x = -p.s; if (p.y < -p.s) p.y = H + p.s;
+    blob(ctx, p.x, p.y, p.s * 3, "200,200,200", .07);
+  } },
+  blood: { n: 24, make: anywhere, draw(ctx, p, W, H) {
+    p.x -= p.vx * .5 + .25; p.y += Math.sin(p.x / 90 + p.a * 9) * .3;
+    if (p.x < -p.s * 3) p.x = W + p.s * 3;
+    blob(ctx, p.x, p.y, p.s * 2.6, "150,0,10", .13);
+  } },
+  rain: { n: 220, make: anywhere, draw(ctx, p, W, H) {
+    p.y += p.vy * 14; p.x -= 3;
+    if (p.y > H) { p.y = -20; p.x = rnd(0, W + 100); }
+    ctx.lineWidth = 1; ctx.strokeStyle = "rgba(180,200,255,.35)";
+    ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x + 3, p.y - 16); ctx.stroke();
+  } },
+  storm: { n: 1, make: () => ({ flash: 0, bolt: null }), draw(ctx, p, W, H) {
+    if (Math.random() < .012) {
+      p.flash = 1;
+      let x = rnd(W * .1, W * .9), y = 0;
+      p.bolt = [[x, y]];
+      while (y < H * .75) { x += rnd(-45, 45); y += rnd(20, 60); p.bolt.push([x, y]); }
+    }
+    if (p.flash <= 0) return;
+    ctx.fillStyle = `rgba(220,230,255,${p.flash * .3})`; ctx.fillRect(0, 0, W, H);
+    ctx.strokeStyle = `rgba(235,242,255,${p.flash})`; ctx.lineWidth = 3; ctx.shadowColor = "#9bf"; ctx.shadowBlur = 24;
+    ctx.beginPath(); p.bolt.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.stroke();
+    ctx.shadowBlur = 0; p.flash -= .06;
+  } },
+  frost: { n: 120, make: anywhere, draw(ctx, p, W, H) {
+    p.y += p.vy * .8; p.x += Math.sin(p.y / 30) * .5;
+    if (p.y > H) { p.y = -5; p.x = rnd(0, W); }
+    dot(ctx, p.x, p.y, p.r, `rgba(210,235,255,${.4 + p.a * .5})`);
+  } },
+  radiance: { n: 50, glow: true, make: anywhere, draw(ctx, p, W, H) {
+    p.y -= p.vy * .5; if (p.y < -10) { p.y = H + 10; p.x = rnd(0, W); }
+    dot(ctx, p.x, p.y, p.r + 1, `rgba(255,240,170,${.2 + .5 * Math.abs(Math.sin(p.a * 9 + performance.now() / 700))})`);
+  } },
+  rays: { n: 14, glow: true, make: () => ({ a: rnd(0, 6.283), w: rnd(.03, .12), s: rnd(.0006, .0022) * (Math.random() < .5 ? -1 : 1) }),
+    draw(ctx, p, W, H, color) {
+      p.a += p.s;
+      const L = Math.hypot(W, H), cx = W / 2, cy = H * .46;
+      const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, L * .6);
+      g.addColorStop(0, `${color}44`); g.addColorStop(1, `${color}00`);
+      ctx.fillStyle = g; ctx.beginPath(); ctx.moveTo(cx, cy);
+      ctx.arc(cx, cy, L * .6, p.a, p.a + p.w); ctx.closePath(); ctx.fill();
+    } },
+  fireflies: { n: 55, glow: true, make: anywhere, draw(ctx, p, W, H) {
+    const t = performance.now() / 1000;
+    p.x += Math.sin(t * .7 + p.a * 20) * .8; p.y += Math.cos(t * .9 + p.a * 31) * .6;
+    const k = .25 + .75 * Math.abs(Math.sin(t * 1.6 + p.a * 12));
+    blob(ctx, p.x, p.y, p.r * 6, "190,255,120", .35 * k);
+    dot(ctx, p.x, p.y, p.r * .6, `rgba(240,255,200,${k})`);
+  } },
+  runes: { n: 28, glow: true, make: (W, H) => ({ ...anywhere(W, H), g: "ᚠᚢᚦᚨᚱᚲᚷᚹᚺᚾᛁᛃᛇᛈᛉᛊᛏᛒᛖᛗᛚᛜᛞᛟ"[Math.random() * 24 | 0] }),
+    draw(ctx, p, W, H, color) {
+      p.y -= p.vy * .45; if (p.y < -30) { p.y = H + 30; p.x = rnd(0, W); }
+      ctx.globalAlpha = .2 + .6 * Math.abs(Math.sin(performance.now() / 900 + p.a * 10));
+      ctx.fillStyle = color; ctx.shadowColor = color; ctx.shadowBlur = 14;
+      ctx.font = `${14 + p.r * 7}px serif`; ctx.fillText(p.g, p.x, p.y);
+      ctx.globalAlpha = 1; ctx.shadowBlur = 0;
+    } },
+  abyss: { n: 70, make: anywhere, draw(ctx, p, W, H, color) {
+    const dx = p.x - W / 2, dy = p.y - H / 2, d = Math.hypot(dx, dy) || 1;
+    p.x += (-dy / d) * 2 - dx * .004; p.y += (dx / d) * 2 - dy * .004;
+    if (d < 30) { p.x = rnd(0, W); p.y = rnd(0, H); }
+    dot(ctx, p.x, p.y, p.r, `${color}99`);
+  } }
+};
+
+/** Effects of an encounter; older encounters only stored a single "atmosphere". */
+const effectsOf = enc => (Array.isArray(enc.effects) ? enc.effects : [enc.atmosphere]).filter(k => FX[k]);
 
 /* ------------------------------------------------------------------ */
 /* Client-side presentation                                           */
@@ -96,57 +217,24 @@ const UI = {
     setTimeout(() => document.body.classList.remove("ee-shake"), 900);
   },
 
-  /* ---------- atmosphere canvas ---------- */
-  atmosphere(canvas, kind, color) {
-    if (kind === "none") return;
+  /* ---------- overlay canvas ---------- */
+  atmosphere(canvas, kinds, color, intensity = 1) {
+    const list = [].concat(kinds).filter(k => FX[k]);
+    if (!list.length) return;
     const ctx = canvas.getContext("2d");
     const W = canvas.width = window.innerWidth, H = canvas.height = window.innerHeight;
-    const n = { embers: 90, smoke: 22, storm: 160, frost: 120, radiance: 50, abyss: 70 }[kind] ?? 60;
-    const P = Array.from({ length: n }, () => ({
-      x: Math.random() * W, y: Math.random() * H, r: Math.random() * 3 + 1,
-      vx: (Math.random() - .5) * .6, vy: Math.random() + .3, a: Math.random(), s: Math.random() * 120 + 60
-    }));
-    let flash = 0, ang = 0, stopped = false;
+    const layers = list.map(k => {
+      const fx = FX[k];
+      const n = fx.n === 1 ? 1 : Math.max(1, Math.round(fx.n * intensity));
+      return { fx, parts: Array.from({ length: n }, () => fx.make(W, H)) };
+    });
+    let stopped = false;
     const frame = () => {
       if (stopped || !canvas.isConnected) return;
       ctx.clearRect(0, 0, W, H);
-      for (const p of P) {
-        if (kind === "embers") {
-          p.y -= p.vy * 1.4; p.x += Math.sin(p.y / 40) * .6 + p.vx;
-          if (p.y < -10) { p.y = H + 10; p.x = Math.random() * W; }
-          ctx.fillStyle = `rgba(255,${120 + p.a * 90 | 0},40,${.4 + p.a * .5})`;
-          ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, 7); ctx.fill();
-        } else if (kind === "smoke") {
-          p.x += p.vx * .5 + .2; p.y -= p.vy * .15;
-          if (p.x > W + p.s) p.x = -p.s; if (p.y < -p.s) p.y = H + p.s;
-          const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.s * 3);
-          g.addColorStop(0, "rgba(200,200,200,.07)"); g.addColorStop(1, "rgba(200,200,200,0)");
-          ctx.fillStyle = g; ctx.fillRect(p.x - p.s * 3, p.y - p.s * 3, p.s * 6, p.s * 6);
-        } else if (kind === "storm") {
-          p.y += p.vy * 14; p.x -= 3;
-          if (p.y > H) { p.y = -20; p.x = Math.random() * W + 100; }
-          ctx.strokeStyle = "rgba(180,200,255,.35)"; ctx.beginPath();
-          ctx.moveTo(p.x, p.y); ctx.lineTo(p.x + 3, p.y - 16); ctx.stroke();
-        } else if (kind === "frost") {
-          p.y += p.vy * .8; p.x += Math.sin(p.y / 30) * .5;
-          if (p.y > H) { p.y = -5; p.x = Math.random() * W; }
-          ctx.fillStyle = `rgba(210,235,255,${.4 + p.a * .5})`;
-          ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, 7); ctx.fill();
-        } else if (kind === "radiance") {
-          p.y -= p.vy * .5; if (p.y < -10) { p.y = H + 10; p.x = Math.random() * W; }
-          ctx.fillStyle = `rgba(255,240,170,${.2 + .5 * Math.abs(Math.sin(p.a * 9 + performance.now() / 700))})`;
-          ctx.beginPath(); ctx.arc(p.x, p.y, p.r + 1, 0, 7); ctx.fill();
-        } else if (kind === "abyss") {
-          const dx = p.x - W / 2, dy = p.y - H / 2, d = Math.hypot(dx, dy) || 1;
-          p.x += (-dy / d) * 2 - dx * .004; p.y += (dx / d) * 2 - dy * .004;
-          if (d < 30) { p.x = Math.random() * W; p.y = Math.random() * H; }
-          ctx.fillStyle = `${color}99`;
-          ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, 7); ctx.fill();
-        }
-      }
-      if (kind === "storm") {
-        if (Math.random() < .008) flash = 1;
-        if (flash > 0) { ctx.fillStyle = `rgba(220,230,255,${flash * .45})`; ctx.fillRect(0, 0, W, H); flash -= .06; }
+      for (const { fx, parts } of layers) {
+        ctx.globalCompositeOperation = fx.glow ? "lighter" : "source-over";
+        for (const p of parts) fx.draw(ctx, p, W, H, color || "#c01818");
       }
       requestAnimationFrame(frame);
     };
@@ -172,7 +260,9 @@ const UI = {
         <div class="ee-narr"></div>
       </div>`;
     this.ensureRoot().appendChild(el);
-    const stopFx = this.atmosphere(el.querySelector("canvas"), enc.atmosphere, enc.color);
+    const canvas = el.querySelector("canvas");
+    if (enc.fxFront ?? true) canvas.classList.add("front");
+    const stopFx = this.atmosphere(canvas, effectsOf(enc), enc.color, Number(enc.fxIntensity) || 1);
     const mode = enc.afterReveal || "auto";
     const fadeIn = Math.max(0, Number(enc.stingerFadeIn || 0)) * 1000;
     const stingerP = this.sound(enc.stinger, { volume: fadeIn ? 0 : 0.9 });
@@ -469,7 +559,7 @@ async function onHpChange(actor) {
 /* ------------------------------------------------------------------ */
 /* Applications                                                       */
 /* ------------------------------------------------------------------ */
-const ATMOS_ICONS = { embers: "fa-fire", smoke: "fa-cloud", storm: "fa-bolt", frost: "fa-snowflake", radiance: "fa-sun", abyss: "fa-circle-notch", none: "fa-ban" };
+const ATMOS_ICONS = { embers: "fa-fire", sparks: "fa-burst", flames: "fa-fire-flame-curved", ash: "fa-feather", smoke: "fa-cloud", blood: "fa-droplet", rain: "fa-cloud-rain", storm: "fa-bolt", frost: "fa-snowflake", radiance: "fa-sun", rays: "fa-star-of-life", fireflies: "fa-lightbulb", runes: "fa-wand-sparkles", abyss: "fa-circle-notch" };
 const DEFEAT_ICONS = { ashes: "fa-fire", implode: "fa-compress", shatter: "fa-burst", banish: "fa-wand-sparkles", petrify: "fa-mountain", nova: "fa-sun", eclipse: "fa-moon" };
 const AFTER = [
   { value: "auto", label: "Continue automatically", icon: "fa-forward", short: "Auto", desc: "The reveal fades out by itself and the encounter starts." },
@@ -497,7 +587,8 @@ class EncounterEditor extends HandlebarsApplicationMixin(ApplicationV2) {
     const list = (map, icons, cur) => Object.entries(map).map(([value, label]) => ({ value, label, icon: icons[value], checked: value === cur }));
     return {
       e, actors, scenes, weathers,
-      atmosphereList: list(ATMOSPHERES, ATMOS_ICONS, e.atmosphere),
+      atmosphereList: Object.entries(ATMOSPHERES).map(([value, label]) => ({ value, label, icon: ATMOS_ICONS[value], checked: effectsOf(e).includes(value) })),
+      fxIntensity: e.fxIntensity ?? 1, fxFront: e.fxFront ?? true,
       defeatList: list(DEFEATS, DEFEAT_ICONS, e.defeat),
       afterList: AFTER.map(a => ({ ...a, checked: a.value === (e.afterReveal || "auto") }))
     };
@@ -513,6 +604,10 @@ class EncounterEditor extends HandlebarsApplicationMixin(ApplicationV2) {
     enc.crossStart = Number(fd.crossStart) || 0;
     enc.crossLen = Number(fd.crossLen) || 2.4;
     enc.stingerFadeIn = Number(fd.stingerFadeIn) || 0;
+    enc.effects = [...form.querySelectorAll("input[data-effect]:checked")].map(i => i.value);
+    enc.atmosphere = enc.effects[0] ?? "none";
+    enc.fxIntensity = Number(fd.fxIntensity) || 1;
+    enc.fxFront = !!fd.fxFront;
     enc.phases = [...form.querySelectorAll(".sce-phase")].map(r => {
       const pct = Number(r.querySelector(".p-pct").value);
       if (!(pct > 0 && pct < 100)) return null;
