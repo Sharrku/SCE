@@ -5,7 +5,7 @@ const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
 const ATMOSPHERES = {
   embers: "Embers", sparks: "Sparks", flames: "Flames", ash: "Falling Ash", smoke: "Smoke", blood: "Blood Mist",
   rain: "Rain", storm: "Lightning", frost: "Snow", radiance: "Radiance", rays: "Light Rays",
-  fireflies: "Fireflies", runes: "Runes", abyss: "Abyssal Vortex"
+  fireflies: "Fireflies", runes: "Runes", abyss: "Abyssal Vortex", tar: "Black Threads & Tar"
 };
 const DEFEATS = {
   ashes: "Ashes", implode: "Implode", shatter: "Shatter", banish: "Banish",
@@ -159,6 +159,84 @@ const FX = {
       ctx.font = `${14 + p.r * 7}px serif`; ctx.fillText(p.g, p.x, p.y);
       ctx.globalAlpha = 1; ctx.shadowBlur = 0;
     } },
+  tar: { n: 1,
+    make(W, H, intensity = 1) {
+      // Threads start just outside an edge and creep towards the middle
+      const threads = Array.from({ length: Math.round(34 * intensity) }, (_, i) => {
+        const side = i % 4;
+        const x = side === 0 ? -10 : side === 1 ? W + 10 : rnd(0, W);
+        const y = side === 2 ? -10 : side === 3 ? H + 10 : rnd(0, H);
+        return { x, y, tx: x + (W / 2 - x) * rnd(.25, .65) + rnd(-160, 160), ty: y + (H / 2 - y) * rnd(.25, .65) + rnd(-120, 120),
+          w: rnd(2, 7), amp: rnd(18, 70), ph: rnd(0, 7), speed: rnd(.4, 1.1), delay: rnd(0, 2.5), grow: rnd(2.5, 6) };
+      });
+      const drips = Array.from({ length: Math.round(18 * intensity) }, () => ({
+        x: rnd(0, W), w: rnd(8, 26), max: rnd(H * .08, H * .45), delay: rnd(0, 4), grow: rnd(4, 11), drop: -1, v: 0, every: rnd(2.5, 7), next: 0 }));
+      return { threads, drips, t0: performance.now() };
+    },
+    draw(ctx, s, W, H) {
+      const t = (performance.now() - s.t0) / 1000;
+      const ink = "#030204", sheen = "rgba(165,140,195,.6)";
+      ctx.lineCap = "round"; ctx.lineJoin = "round";
+
+      // Writhing threads, tapering towards the tip
+      for (const k of s.threads) {
+        const g = Math.min(1, Math.max(0, (t - k.delay) / k.grow));
+        if (!g) continue;
+        const dx = k.tx - k.x, dy = k.ty - k.y, len = Math.hypot(dx, dy) || 1, nx = -dy / len, ny = dx / len;
+        const N = 22, pts = [];
+        for (let i = 0; i <= N; i++) {
+          const u = i / N * g;
+          const off = Math.sin(u * 9 + k.ph + t * k.speed * 2) * k.amp * u;
+          pts.push([k.x + dx * u + nx * off, k.y + dy * u + ny * off]);
+        }
+        for (const [extra, style] of [[2.4, sheen], [0, ink]]) {
+          ctx.strokeStyle = style;
+          for (let i = 0; i < N; i++) {
+            ctx.lineWidth = k.w * (1 - i / N * .85) + extra;
+            ctx.beginPath(); ctx.moveTo(...pts[i]); ctx.lineTo(...pts[i + 1]); ctx.stroke();
+          }
+        }
+      }
+
+      // Tar running down from the top edge
+      const edge = Math.min(1, t / 3);
+      ctx.fillStyle = ink; ctx.strokeStyle = sheen; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(0, -5);
+      ctx.lineTo(W, -5);
+      for (let x = W; x >= 0; x -= 40) ctx.lineTo(x, (22 + Math.sin(x / 71 + t * .5) * 9 + Math.sin(x / 29) * 6) * edge);
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+
+      for (const d of s.drips) {
+        const g = Math.min(1, Math.max(0, (t - d.delay) / d.grow));
+        if (!g) continue;
+        const L = d.max * (1 - (1 - g) ** 2) + Math.sin(t * 1.3 + d.x) * 4;
+        const w = d.w, neck = w * .28, bulb = w * .55;
+        ctx.fillStyle = ink; ctx.strokeStyle = sheen; ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(d.x - w, 10);
+        ctx.bezierCurveTo(d.x - neck, L * .25, d.x - neck, L * .7, d.x - bulb, L);
+        ctx.arc(d.x, L, bulb, Math.PI, 0, true);
+        ctx.bezierCurveTo(d.x + neck, L * .7, d.x + neck, L * .25, d.x + w, 10);
+        ctx.fill(); ctx.stroke();
+        dot(ctx, d.x - bulb * .35, L - bulb * .1, bulb * .16, "rgba(235,225,255,.55)");
+
+        // Heavy drops that break off and fall
+        if (g > .6 && d.drop < 0 && t > d.next) { d.drop = L + bulb; d.v = 1; }
+        if (d.drop >= 0) {
+          d.v += .22; d.drop += d.v;
+          ctx.fillStyle = ink;
+          ctx.beginPath(); ctx.ellipse(d.x, d.drop, bulb * .6, bulb * .6 + Math.min(14, d.v), 0, 0, 7); ctx.fill(); ctx.stroke();
+          if (d.drop > H) { d.drop = -1; d.next = t + d.every; }
+        }
+      }
+
+      // Pool slowly rising at the bottom
+      const rise = Math.min(1, t / 12) * H * .09;
+      ctx.fillStyle = ink; ctx.strokeStyle = sheen; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(0, H + 5);
+      for (let x = 0; x <= W + 30; x += 30) ctx.lineTo(x, H - rise - Math.sin(x / 90 + t * 1.1) * 7 - Math.sin(x / 37 - t * .7) * 4);
+      ctx.lineTo(W + 30, H + 5); ctx.closePath(); ctx.fill(); ctx.stroke();
+    } },
   abyss: { n: 70, make: anywhere, draw(ctx, p, W, H, color) {
     const dx = p.x - W / 2, dy = p.y - H / 2, d = Math.hypot(dx, dy) || 1;
     p.x += (-dy / d) * 2 - dx * .004; p.y += (dx / d) * 2 - dy * .004;
@@ -226,7 +304,7 @@ const UI = {
     const layers = list.map(k => {
       const fx = FX[k];
       const n = fx.n === 1 ? 1 : Math.max(1, Math.round(fx.n * intensity));
-      return { fx, parts: Array.from({ length: n }, () => fx.make(W, H)) };
+      return { fx, parts: Array.from({ length: n }, () => fx.make(W, H, intensity)) };
     });
     let stopped = false;
     const frame = () => {
@@ -559,7 +637,7 @@ async function onHpChange(actor) {
 /* ------------------------------------------------------------------ */
 /* Applications                                                       */
 /* ------------------------------------------------------------------ */
-const ATMOS_ICONS = { embers: "fa-fire", sparks: "fa-burst", flames: "fa-fire-flame-curved", ash: "fa-feather", smoke: "fa-cloud", blood: "fa-droplet", rain: "fa-cloud-rain", storm: "fa-bolt", frost: "fa-snowflake", radiance: "fa-sun", rays: "fa-star-of-life", fireflies: "fa-lightbulb", runes: "fa-wand-sparkles", abyss: "fa-circle-notch" };
+const ATMOS_ICONS = { embers: "fa-fire", sparks: "fa-burst", flames: "fa-fire-flame-curved", ash: "fa-feather", smoke: "fa-cloud", blood: "fa-droplet", rain: "fa-cloud-rain", storm: "fa-bolt", frost: "fa-snowflake", radiance: "fa-sun", rays: "fa-star-of-life", fireflies: "fa-lightbulb", runes: "fa-wand-sparkles", abyss: "fa-circle-notch", tar: "fa-spaghetti-monster-flying" };
 const DEFEAT_ICONS = { ashes: "fa-fire", implode: "fa-compress", shatter: "fa-burst", banish: "fa-wand-sparkles", petrify: "fa-mountain", nova: "fa-sun", eclipse: "fa-moon" };
 const AFTER = [
   { value: "auto", label: "Continue automatically", icon: "fa-forward", short: "Auto", desc: "The reveal fades out by itself and the encounter starts." },
